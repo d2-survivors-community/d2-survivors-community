@@ -10,7 +10,7 @@
 //          Linux and the Steam Deck, cross-built here; it is the app itself and updates itself in place
 // Older packages of the same platform in release/ go, so it holds one of each. Then the package is checked for
 // Blizzard files.
-//   node desktop/dist.ts mac | win | linux [--trial]
+//   node desktop/dist.ts mac | win | linux [--trial] [--unsigned]
 //   node desktop/dist.ts win --beta [--trial]
 // --beta packages the Windows beta app (HOR-8709, identity.ts, deploy/beta-app.md): "D2 Survivors Beta", built from the
 // checkout as it stands (batch/next), into release/beta/: D2-Survivors-Beta-<number>-win-x64-setup.exe and its own
@@ -19,6 +19,10 @@
 // --trial builds a package to try out (on a Steam Deck, say) without making a build: no tag, no changelog fold
 // needed, numbered today's .0 (20261022.0), below any real build of the day so the next release updates it, and
 // deploy/deploy.sh won't upload it (its feed doesn't name the build it deploys).
+// --unsigned needs no Apple certificate and none of D2R's fonts, so any Mac can build it, GitHub's too
+// (.github/workflows/installers.yml): the Mac apps are signed ad hoc, which an Apple silicon Mac needs to run them at
+// all, without the hardened runtime, whose library check refuses Electron's own frameworks then. Gatekeeper asks the
+// player to allow such an app by hand.
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -34,9 +38,10 @@ const MAC_ARCHS = ['arm64', 'x64'] as const;
 const NOTARY_PROFILE = 'd2s-notary';
 
 const platform = process.argv[2];
-if (platform !== 'mac' && platform !== 'win' && platform !== 'linux') throw new Error('Usage: node desktop/dist.ts mac|win|linux [--trial]');
+if (platform !== 'mac' && platform !== 'win' && platform !== 'linux') throw new Error('Usage: node desktop/dist.ts mac|win|linux [--trial] [--unsigned]');
 const trial = process.argv.includes('--trial');
 const beta = process.argv.includes('--beta');
+const unsigned = process.argv.includes('--unsigned');
 if (beta && platform !== 'win') throw new Error('The beta app is built for Windows alone: node desktop/dist.ts win --beta');
 
 const root = join(import.meta.dirname, '..');
@@ -62,7 +67,7 @@ const own = {
 }[platform];
 for (const name of (() => { try { return readdirSync(release); } catch { return []; } })()) if (own.test(name)) rmSync(join(release, name));
 
-const notarize = platform === 'mac' && canNotarize();
+const notarize = platform === 'mac' && !unsigned && canNotarize();
 
 /**
  * The build number in the files' names (the .dmg and .zip alike on a Mac); electron-builder's own \${version} would
@@ -95,6 +100,7 @@ run(
     ...(platform === 'mac' ? [`-c.buildVersion=${id}`] : []),
     ...(beta ? [] : [artifactName]),
     ...(platform === 'mac' ? [`-c.mac.notarize=${notarize}`] : []),
+    ...(platform === 'mac' && unsigned ? ['-c.mac.identity=-', '-c.mac.hardenedRuntime=false', '-c.dmg.sign=false'] : []),
     ...(platform === 'win' ? ['--win', 'nsis', '--x64'] : []),
     // x64 only: the Steam Deck and nearly every Linux PC. The app has no native module (everything is bundled into
     // desktop/dist, StormLib as WASM), so the one binary built for Linux is Electron's own, which verify-package checks.
@@ -104,8 +110,8 @@ run(
   notarize ? { ...process.env, APPLE_KEYCHAIN_PROFILE: NOTARY_PROFILE } : undefined,
 );
 if (notarize) for (const arch of MAC_ARCHS) notarizeDmg(arch);
-run(process.execPath, [join(root, 'desktop', 'verify-package.ts'), release, ...(trial ? ['--trial'] : [])]);
-console.log(`Packaged ${beta ? 'beta ' : ''}${trial ? 'trial package' : 'build'} ${id}${platform === 'mac' ? (notarize ? ', signed and notarized' : ', signed but NOT notarized') : ''}`);
+run(process.execPath, [join(root, 'desktop', 'verify-package.ts'), release, ...(trial || unsigned ? ['--trial'] : [])]);
+console.log(`Packaged ${beta ? 'beta ' : ''}${trial ? 'trial package' : 'build'} ${id}${platform === 'mac' ? (notarize ? ', signed and notarized' : unsigned ? ', not signed' : ', signed but NOT notarized') : ''}`);
 
 /** Whether the notary profile is there and answers; says loudly why not when it isn't. */
 function canNotarize() {

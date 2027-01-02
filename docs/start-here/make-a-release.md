@@ -4,9 +4,19 @@ An app other people can install. The short version first, then the full one with
 
 <!-- covers:
   desktop/dist.ts
+  .github/workflows/installers.yml
   tools/changelog.ts
   src/game/online/opening.ts
 -->
+
+## Let GitHub build it
+
+No Mac, no certificate, no server. In your fork or here, if you may write to the repository:
+
+1. **Actions → Installers → Run workflow.** When it's done, the run has the Mac, Windows and Linux installers attached. Only people signed in to GitHub can download those, and they go after 90 days.
+2. **To give them to players,** run it on `main` with **release** ticked: the same files go on the Releases page, for anyone, for good. The changelog has to be folded first (`node tools/changelog.ts release --next --commit`, by a pull request).
+
+They aren't signed and don't update themselves. The release's own text tells players how to open them.
 
 ## An app to hand to a friend
 
@@ -22,7 +32,7 @@ No server, no signing, no update feed.
 
    Also `desktop:dist` for a Mac, on a Mac, and `desktop:dist:linux`. The packages land in `release/`. `--trial` makes no build tag and leaves the changelog alone. A trial app calls itself `dev`, and a live server refuses it online play.
 
-Windows warns about the unsigned installer. A Mac refuses an unsigned app: [sign it](../setup/README.md#7-signing-the-mac-app).
+Windows warns about the unsigned installer. A Mac refuses an unsigned app: add `--unsigned` for one its owner can allow by hand, or [sign it](../setup/README.md#7-signing-the-mac-app).
 
 **Korean and Chinese** use the system's fonts in a trial package, unless you made Diablo II: Resurrected's own first, from your install: `tools/korean-fonts.ts` and `tools/chinese-fonts.ts` ([Languages](../reference/languages.md) has their arguments and the tool that unpacks the Korean ones). Those fonts are Blizzard's, the one thing in a package that is. To ship nothing of theirs, leave them out.
 
