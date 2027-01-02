@@ -32,6 +32,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # electron-builder signs nothing on a pull request, and a Mac app needs its ad hoc signature. There's no secret here.
+  CSC_FOR_PULL_REQUEST: 'true'
   RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.release }}
 
 jobs:
@@ -66,9 +68,19 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           echo "id=$(node tools/build-id.ts --tag)" >> "$GITHUB_OUTPUT"
       - run: node desktop/dist.ts ${{ matrix.system }} --unsigned ${{ env.RELEASE != 'true' && '--trial' || '' }}
-      - name: The Mac app is whole
+      - name: The Mac apps are whole, and this Mac's starts
         if: matrix.system == 'mac'
-        run: codesign --verify --deep --strict --verbose=2 "release/mac-arm64/D2 Survivors.app"
+        run: |
+          for app in release/mac-arm64 release/mac; do
+            codesign --verify --deep --strict --verbose=2 "$app/D2 Survivors.app"
+          done
+          D2S_USER_DATA="$RUNNER_TEMP/app" D2S_NO_DETECT=1 "release/mac-arm64/D2 Survivors.app/Contents/MacOS/D2 Survivors" > app.log 2>&1 &
+          app=$!
+          sleep 20
+          cat app.log
+          kill -0 $app
+          pgrep -fl "D2 Survivors Helper \(Renderer\)"
+          kill $app
       - uses: actions/upload-artifact@v7
         with:
           name: installers-${{ matrix.system }}
