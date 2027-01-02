@@ -16,7 +16,7 @@ No Mac, no certificate, no server. In your fork or here, if you may write to the
 1. **Actions → Installers → Run workflow.** When it's done, the run has the Mac, Windows and Linux installers attached. Only people signed in to GitHub can download those, and they go after 90 days.
 2. **To give them to players,** run it on `main` with **release** ticked: the same files go on the Releases page, for anyone, for good. The changelog has to be folded first (`node tools/changelog.ts release --next --commit`, by a pull request).
 
-They aren't signed and don't update themselves. The release's own text tells players how to open them.
+They aren't signed: the release's own text tells players how to open them. On Windows and Linux the app then updates itself from your repository's newest release. On a Mac it says when one is out.
 
 ## An app to hand to a friend
 

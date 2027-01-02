@@ -28,10 +28,15 @@ import { MANUAL_AFTER, manualPage, type UpdateAttempt } from './updateAttempt.ts
 import { UpdateWatchdog, WATCH_MS, type WatchedUpdater } from './updateWatchdog.ts';
 import { behindBalance, BUILD_FILE, servedBalance, servedChecks } from '../src/game/frontend/webBuild.ts';
 import { forVersion, fromSemver } from '../tools/version.ts';
-import { IDENTITY } from './identity.ts';
+import { feedAllows, IDENTITY } from './identity.ts';
 
 /** This app's feed: the live app's d2survivors.example/download/, the beta app's its own folder there (HOR-8709, identity.ts). */
 const FEED = IDENTITY.feed;
+declare const __D2S_RELEASES__: string | undefined;
+/** Whether the feed is a repository's releases on GitHub (identity.ts releasesIdentity): unsigned packages. */
+const ON_GITHUB = typeof __D2S_RELEASES__ !== 'undefined' && !!__D2S_RELEASES__;
+/** Squirrel puts only an app with an Apple certificate in place of another, so there a Mac's line opens the release's page. */
+const BY_HAND = ON_GITHUB && process.platform === 'darwin';
 /** How often a running app looks again. */
 const EVERY_MS = 30 * 60 * 1000;
 /** Coming back to the window looks again, unless the last look was this recent. */
@@ -152,7 +157,7 @@ export function startUpdates(host: UpdateHost) {
     fromGame(event);
     // It didn't install MANUAL_AFTER times, or the download stalled again and again (HOR-9412): the installer by hand,
     // in the browser, rather than the same silent try.
-    if ((status.kind === 'ready' || status.kind === 'error') && status.manual) {
+    if (((status.kind === 'ready' || status.kind === 'error') && status.manual) || status.kind === 'found') {
       const page = manualLink();
       if (page) void shell.openExternal(page);
       return;
@@ -184,16 +189,16 @@ export function startUpdates(host: UpdateHost) {
   const line = (message: unknown) => `[update] ${String(message).split('\n')[0]}`;
   autoUpdater.logger = { info: (m: unknown) => console.log(line(m)), warn: (m: unknown) => console.warn(line(m)), error: (m: unknown) => console.warn(line(m)) };
   autoUpdater.setFeedURL({ provider: 'custom', url, updateProvider: BuildProvider } as Parameters<AppUpdater['setFeedURL']>[0]);
-  autoUpdater.autoDownload = true;
+  autoUpdater.autoDownload = !BY_HAND;
   // Not now? It goes in as the app quits.
-  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.autoInstallOnAppQuit = !BY_HAND;
   // Only the blocks that changed come down, when the server has the new package's blockmap and the app has the one it
   // runs (kept from its last update, or the server's): electron-updater falls back to the whole file otherwise.
-  autoUpdater.disableDifferentialDownload = false;
-  // The updater's own session (electron-updater's partition) reaches the feed's host and no other.
-  const origin = new URL(url).origin;
+  // From GitHub always whole: the newest release's address has no older release's blockmap.
+  autoUpdater.disableDifferentialDownload = ON_GITHUB;
+  // The updater's own session (electron-updater's partition) reaches the feed and nothing else (identity.ts feedAllows).
   session.fromPartition('electron-updater', { cache: false }).webRequest.onBeforeRequest((details, callback) => {
-    const allowed = details.url.startsWith(`${origin}/`);
+    const allowed = feedAllows(url, details.url);
     if (!allowed) console.warn(`[update] blocked ${details.url}`);
     callback({ cancel: !allowed });
   });
@@ -232,6 +237,11 @@ export function startUpdates(host: UpdateHost) {
     watchdog.heard(Date.now());
     offered = info.files[0]?.url ?? null;
     console.log(`[update] build ${fromSemver(info.version) ?? info.version} found ${sinceLaunch()}`);
+    if (BY_HAND) {
+      watchdog.idle();
+      tell({ kind: 'found', at: Date.now() });
+      return;
+    }
     tell({ kind: 'downloading', percent: 0, at: Date.now() });
   });
   autoUpdater.on('download-progress', (progress) => {

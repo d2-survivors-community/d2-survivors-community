@@ -7,16 +7,18 @@
 //   extract-worker.cjs   tools/extract-all.ts and everything it reads, StormLib's WASM included, in one file
 //   extract-parts.json   each part of the extraction's fingerprint, so an update re-extracts only what it changed
 //   replay-kit/          the replay kit (tools/replay/kit.ts): other players' runs checked in the background (HOR-8447)
-//   node desktop/build.ts [--beta]
+//   node desktop/build.ts [--beta] [--releases owner/repository]
 // --beta builds the Windows beta app (HOR-8709, identity.ts, deploy/beta-app.md): its page plays the beta's server
 // (VITE_BETA_APP, src/game/online/config.ts betaApp) and its main process is "D2 Survivors Beta" (__D2S_BETA__), with its
-// own data folder and update feed. desktop/dist.ts win --beta names its build "beta <number>", which calls as "dev".
+// own data folder and update feed. --releases builds an app that updates itself from that GitHub repository's releases
+// (identity.ts releasesIdentity). desktop/dist.ts win --beta names its build "beta <number>", which calls as "dev".
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { build } from 'esbuild';
 import { codeBanner } from '../tools/code-notice.ts';
 import { extractParts } from '../tools/extract-parts.ts';
+import { releasesIdentity } from './identity.ts';
 import { setupBuild } from './setupBuild.ts';
 import { buildCommit, markHtml, releaseMark } from '../tools/provenance/notice.ts';
 
@@ -44,7 +46,10 @@ rmSync(join(out, 'web', 'landing'), { recursive: true, force: true });
 // tools/code-notice.ts); the game's pages under web/ have theirs from Vite.
 const node = { bundle: true, platform: 'node', target: 'node22', format: 'cjs', logLevel: 'warning', banner: { js: codeBanner(releaseMark(buildCommit(root))) } } as const;
 // Which app the main process and the preload are (identity.ts): the beta's only with --beta.
-const identity = { __D2S_BETA__: beta ? 'true' : 'false' };
+const at = process.argv.indexOf('--releases');
+const releases = at > 0 ? process.argv[at + 1] : '';
+if (at > 0) releasesIdentity(releases);
+const identity = { __D2S_BETA__: beta ? 'true' : 'false', __D2S_RELEASES__: JSON.stringify(releases) };
 const production = { 'process.env.NODE_ENV': '"production"' };
 await Promise.all([
   // The main process reads the game data hash as a page does (dataHash.ts, HOR-8447: replays.ts), whose d2url.ts reads

@@ -67,7 +67,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           echo "id=$(node tools/build-id.ts --tag)" >> "$GITHUB_OUTPUT"
-      - run: node desktop/dist.ts ${{ matrix.system }} --unsigned ${{ env.RELEASE != 'true' && '--trial' || '' }}
+      # The app updates itself from this repository's newest release: a fork's from the fork's.
+      - run: node desktop/dist.ts ${{ matrix.system }} --unsigned --releases ${{ github.repository }} ${{ env.RELEASE != 'true' && '--trial' || '' }}
       - name: The Mac apps are whole, and this Mac's starts
         if: matrix.system == 'mac'
         run: |
@@ -88,9 +89,59 @@ jobs:
             release/*.dmg
             release/*.exe
             release/*.AppImage
+            release/latest*.yml
           if-no-files-found: error
           compression-level: 0
           retention-days: 90
+      # A pull request that changes the packaging also proves that one build updates to the next.
+      - name: The next build, to update to
+        if: github.event_name == 'pull_request'
+        run: |
+          mv release first
+          node desktop/dist.ts ${{ matrix.system }} --unsigned --releases ${{ github.repository }} --trial --number 1
+      - name: A Mac app hears of it
+        if: github.event_name == 'pull_request' && matrix.system == 'mac'
+        run: node desktop/try-update.ts "first/mac-arm64/D2 Survivors.app/Contents/MacOS/D2 Survivors" release
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'pull_request' && matrix.system != 'mac'
+        with:
+          name: update-${{ matrix.system }}
+          path: |
+            first/*.exe
+            first/*.AppImage
+            release/*.exe
+            release/*.AppImage
+            release/latest*.yml
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  update:
+    needs: build
+    if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: win, runner: windows-latest }
+          - { system: linux, runner: ubuntu-latest }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          name: update-${{ matrix.system }}
+      - if: matrix.system == 'win'
+        shell: bash
+        run: node desktop/try-update.ts first/*.exe release
+      - if: matrix.system == 'linux'
+        run: xvfb-run -a node desktop/try-update.ts first/*.AppImage release
 
   release:
     needs: build
@@ -105,7 +156,7 @@ jobs:
           pattern: installers-*
           path: installers
           merge-multiple: true
-      - run: cd installers && ls -l && sha256sum -- * > SHA256SUMS.txt
+      - run: cd installers && ls -l && sha256sum -- *.dmg *.exe *.AppImage > SHA256SUMS.txt
       - name: Put them on the Releases page
         env:
           GH_TOKEN: ${{ github.token }}
@@ -118,6 +169,6 @@ jobs:
           - **Mac with Apple silicon:** the `-mac-arm64.dmg`. **Intel Mac:** the `-mac-x64.dmg`. The app isn't signed, so the first time macOS refuses to open it. Go to System Settings, Privacy & Security, and click Open Anyway.
           - **Linux and Steam Deck:** the `.AppImage`. Make it executable, then run it.
 
-          These builds don't update themselves: come back here for the next one. `SHA256SUMS.txt` has each file's checksum.
+          On Windows and Linux the app updates itself from here. On a Mac it says when a new version is out, and you get it here. `SHA256SUMS.txt` has each file's checksum.
           NOTES
-          gh release create "build/$ID" installers/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "D2 Survivors $ID" --notes-file notes.md
+          gh release create "build/$ID" installers/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "D2 Survivors $ID" --notes-file notes.md

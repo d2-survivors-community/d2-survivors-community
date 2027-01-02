@@ -44,9 +44,33 @@ export const BETA_IDENTITY: AppIdentity = {
 };
 
 declare const __D2S_BETA__: boolean | undefined;
+declare const __D2S_RELEASES__: string | undefined;
+
+/**
+ * An app built by GitHub (desktop/dist.ts --releases owner/repository, .github/workflows/installers.yml) updates itself
+ * from that repository's newest release, whose files GitHub serves under this address, latest*.yml beside the packages.
+ */
+export function releasesIdentity(repository: string): AppIdentity {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error(`Not a GitHub repository (owner/name): ${repository}`);
+  // No build.json there: it is the website's.
+  return { ...LIVE_IDENTITY, feed: `https://github.com/${repository}/releases/latest/download/`, readsBuildFile: false };
+}
+
+/**
+ * Whether the updater's session may ask for `url`: the feed's own host, as before; for a feed on GitHub, that
+ * repository's releases alone, and the hosts GitHub sends their downloads on to.
+ */
+export function feedAllows(feed: string, url: string): boolean {
+  const from = new URL(feed);
+  const to = new URL(url);
+  if (to.protocol !== from.protocol) return false;
+  const releases = /^\/[^/]+\/[^/]+\/releases\//.exec(from.pathname);
+  if (from.host !== 'github.com' || !releases) return to.origin === from.origin;
+  return (to.host === from.host && to.pathname.startsWith(releases[0])) || to.host.endsWith('.githubusercontent.com');
+}
 
 /** This app's identity, as desktop/build.ts built it. */
-export const IDENTITY: AppIdentity = typeof __D2S_BETA__ !== 'undefined' && __D2S_BETA__ === true ? BETA_IDENTITY : LIVE_IDENTITY;
+export const IDENTITY: AppIdentity = typeof __D2S_BETA__ !== 'undefined' && __D2S_BETA__ === true ? BETA_IDENTITY : typeof __D2S_RELEASES__ !== 'undefined' && __D2S_RELEASES__ ? releasesIdentity(__D2S_RELEASES__) : LIVE_IDENTITY;
 
 /**
  * Where the beta keeps its data: its own folder under the system's app data, never the live app's. Null for the live

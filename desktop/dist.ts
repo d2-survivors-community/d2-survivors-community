@@ -10,7 +10,7 @@
 //          Linux and the Steam Deck, cross-built here; it is the app itself and updates itself in place
 // Older packages of the same platform in release/ go, so it holds one of each. Then the package is checked for
 // Blizzard files.
-//   node desktop/dist.ts mac | win | linux [--trial] [--unsigned]
+//   node desktop/dist.ts mac | win | linux [--trial] [--unsigned [--releases owner/repository]]
 //   node desktop/dist.ts win --beta [--trial]
 // --beta packages the Windows beta app (HOR-8709, identity.ts, deploy/beta-app.md): "D2 Survivors Beta", built from the
 // checkout as it stands (batch/next), into release/beta/: D2-Survivors-Beta-<number>-win-x64-setup.exe and its own
@@ -22,7 +22,8 @@
 // --unsigned needs no Apple certificate and none of D2R's fonts, so any Mac can build it, GitHub's too
 // (.github/workflows/installers.yml): the Mac apps are signed ad hoc, which an Apple silicon Mac needs to run them at
 // all, without the hardened runtime, whose library check refuses Electron's own frameworks then. Gatekeeper asks the
-// player to allow such an app by hand.
+// player to allow such an app by hand. --releases names the GitHub repository whose newest release the app updates itself
+// from (identity.ts releasesIdentity); a Mac app, unsigned, only says that one is out.
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -42,6 +43,8 @@ if (platform !== 'mac' && platform !== 'win' && platform !== 'linux') throw new 
 const trial = process.argv.includes('--trial');
 const beta = process.argv.includes('--beta');
 const unsigned = process.argv.includes('--unsigned');
+const releasesAt = process.argv.indexOf('--releases');
+if (releasesAt > 0 && !unsigned) throw new Error('--releases is for --unsigned packages: a signed app keeps its own feed');
 if (beta && platform !== 'win') throw new Error('The beta app is built for Windows alone: node desktop/dist.ts win --beta');
 
 const root = join(import.meta.dirname, '..');
@@ -55,7 +58,9 @@ if (unfolded.length && !trial && !beta) {
 // .claude/ (the app's local preview settings, which marked 20261103.2) is left out, as vite.config.ts leaves it.
 const changed = execFileSync('git', ['status', '--porcelain', '--untracked-files=no', '--', '.', ':!.claude'], { cwd: join(import.meta.dirname, '..'), encoding: 'utf8' }).trim();
 if (changed && !trial) throw new Error(`Tracked files are changed, so the app's build line would end in "+": commit or restore them first.\n${changed}`);
-const id = beta ? betaId() : trial ? `${today()}.0` : ensureId();
+// --number N: a second trial package, newer than the first, to try an update with (desktop/try-update.ts).
+const numberAt = process.argv.indexOf('--number');
+const id = beta ? betaId() : trial ? `${today()}.${numberAt > 0 ? Number(process.argv[numberAt + 1]) : 0}` : ensureId();
 if (trial) warn(`--trial: package ${id} is for trying out only. It has no build tag and isn't deployed.`);
 const run = (file: string, args: string[], env?: NodeJS.ProcessEnv) => execFileSync(file, args, { cwd: root, stdio: 'inherit', env: env ?? process.env });
 
@@ -83,7 +88,7 @@ const artifactName = {
 
 // The beta's page is named "beta <number>" (tools/page-stamps.ts buildLabel), which calls the beta's server as "dev", as /next/'s
 // pages do (src/game/online/config.ts onlineBuild); its own config beside the live one, from it (identity.ts betaConfig).
-run(process.execPath, [join(root, 'desktop', 'build.ts'), ...(beta ? ['--beta'] : [])], beta ? { ...process.env, D2_BUILD_ID: `beta ${id}` } : undefined);
+run(process.execPath, [join(root, 'desktop', 'build.ts'), ...(beta ? ['--beta'] : []), ...(releasesAt > 0 ? process.argv.slice(releasesAt, releasesAt + 2) : [])], beta ? { ...process.env, D2_BUILD_ID: `beta ${id}` } : undefined);
 const config = beta ? 'desktop/electron-builder.beta.json' : 'desktop/electron-builder.json';
 if (beta) writeFileSync(join(root, config), `${JSON.stringify(betaConfig(JSON.parse(readFileSync(join(root, 'desktop', 'electron-builder.json'), 'utf8')), BETA_IDENTITY, id), null, 2)}\n`);
 run(

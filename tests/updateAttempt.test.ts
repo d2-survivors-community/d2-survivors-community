@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { attemptOutcome, compareVersions, countFailure, failuresAtLaunch, installerRunning, MANUAL_AFTER, manualPage, openedByInstaller, tasklistHas, type UpdateAttempt, type UpdateFailures } from '../desktop/updateAttempt.ts';
+import { feedAllows, releasesIdentity } from '../desktop/identity.ts';
 import { updateLine } from '../src/game/frontend/updateLine.ts';
 
 const attempt: UpdateAttempt = { version: '2026.1021.1', installer: 'D2-Survivors-20261021.1-win-x64-setup.exe', at: 0 };
@@ -127,6 +128,34 @@ describe('the app writes the attempt down and reads it back', () => {
 // HOR-9412: an update whose installer gave up was offered again, the same silent way, as often as it failed: a player
 // whose Windows refused it (a declined administrator prompt, an antivirus) went round and round. Now the launch counts
 // the failures of one version, and from the second the corner line offers the installer to download and run by hand.
+describe("an app that updates itself from a repository's releases on GitHub", () => {
+  const { feed, readsBuildFile } = releasesIdentity('someone/d2-survivors');
+
+  test('reads the newest release, and no build.json', () => {
+    expect(feed).toBe('https://github.com/someone/d2-survivors/releases/latest/download/');
+    expect(readsBuildFile).toBe(false);
+    expect(() => releasesIdentity('https://evil.example')).toThrow();
+  });
+
+  test('may reach those releases and where GitHub sends their downloads, and nothing else', () => {
+    for (const url of [`${feed}latest.yml?noCache=1`, 'https://github.com/someone/d2-survivors/releases/download/build/20270102.1/a.exe', 'https://release-assets.githubusercontent.com/x?sp=r']) expect(feedAllows(feed, url), url).toBe(true);
+    for (const url of ['https://github.com/someone/other/releases/latest/download/latest.yml', 'https://github.com/someone/d2-survivors', 'http://github.com/someone/d2-survivors/releases/x', 'https://githubusercontent.com.evil.example/x', 'https://evil.example/']) expect(feedAllows(feed, url), url).toBe(false);
+  });
+
+  test("a feed of one's own keeps to its host, as before", () => {
+    expect(feedAllows('https://d2survivors.example/download/', 'https://d2survivors.example/build.json')).toBe(true);
+    expect(feedAllows('https://d2survivors.example/download/', 'https://release-assets.githubusercontent.com/x')).toBe(false);
+    expect(feedAllows('http://127.0.0.1:8765/', 'http://127.0.0.1:8766/latest.yml')).toBe(false);
+  });
+
+  test("a Mac's line says a new version is out, on the menus alone, in every language", () => {
+    const text = 'A new version is out: click to get it';
+    expect(updateLine({ kind: 'found', at: 0 }, false, 0)).toEqual({ text, color: 'gold', restart: true, alpha: 1 });
+    expect(updateLine({ kind: 'found', at: 0 }, true, 0)).toBeNull();
+    for (const lang of ['ko', 'zh', 'zh-TW']) expect((JSON.parse(readFileSync(`src/game/lang/${lang}.json`, 'utf8')) as Record<string, string>)[text]).toBeTruthy();
+  });
+});
+
 describe('an update that keeps failing (HOR-9412)', () => {
   test('counts the failures of one version, and starts again at a new one', () => {
     expect(countFailure(undefined, '2026.1214.1')).toEqual({ version: '2026.1214.1', count: 1 });
@@ -194,11 +223,12 @@ describe('an update that keeps failing (HOR-9412)', () => {
     // A beta that never heard of an installer has nothing to offer: its folder has no page, a 404.
     expect(manualPage('https://d2survivors.example/download/beta/', true, null)).toBeNull();
     expect(manualPage('https://d2survivors.example/download/', false, null)).toBe('https://d2survivors.example/download/');
+    expect(manualPage(releasesIdentity('someone/d2-survivors').feed, false, 'x.dmg')).toBe('https://github.com/someone/d2-survivors/releases/latest');
   });
 
   test('its click opens the installer by hand in the browser, and no silent install runs as the app quits', () => {
     const handler = updates.slice(updates.indexOf("ipcMain.handle('update:restart'"), updates.indexOf('if (!active) return;'));
-    const manual = handler.indexOf("if ((status.kind === 'ready' || status.kind === 'error') && status.manual) {");
+    const manual = handler.indexOf("if (((status.kind === 'ready' || status.kind === 'error') && status.manual) || status.kind === 'found') {");
     expect(manual).toBeGreaterThan(0);
     expect(handler.indexOf('if (page) void shell.openExternal(page);', manual)).toBeGreaterThan(manual);
     expect(updates).toContain('const manualLink = () => manualPage(FEED, IDENTITY.beta, offered);');
