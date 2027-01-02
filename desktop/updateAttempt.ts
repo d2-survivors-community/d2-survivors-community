@@ -64,10 +64,11 @@ export function failuresAtLaunch(previous: UpdateFailures | undefined, running: 
 /**
  * Where the player gets the installer by hand: live's download page, or the beta's installer itself, as the beta's
  * folder has no page (deploy/beta-app.md). Null for a beta that never heard of an installer (its looks stalled before
- * the feed answered): its folder would be a 404, so its line offers nothing.
+ * the feed answered): its folder would be a 404, so its line offers nothing. An app that updates from GitHub
+ * (identity.ts releasesIdentity) has the release's own page.
  */
 export function manualPage(feed: string, beta: boolean, file: string | null) {
-  if (!beta) return feed;
+  if (!beta) return feed.replace(/^(https:\/\/github\.com\/.+\/releases\/latest)\/download\/$/, '$1');
   return file ? new URL(file, feed).href : null;
 }
 

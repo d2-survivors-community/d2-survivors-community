@@ -4,7 +4,7 @@
 // and fails on anything that looks extracted or copied from Diablo II, or on an app.asar without its hash beside it
 // (HOR-2866, afterPack.ts).
 //   node desktop/verify-package.ts [release folder] [--trial]     (default: release/)
-// --trial (desktop/dist.ts): a package to try out may lack D2R's Korean and Chinese fonts, which need a Resurrected
+// --trial (desktop/dist.ts): a package to try out, or an --unsigned one, may lack D2R's Korean and Chinese fonts, which need a Resurrected
 // install to make. It says so, and those languages use the system's fonts.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -265,7 +265,7 @@ for (const [where, files] of asars) {
     const what = `${where} lacks D2R's ${language} fonts (${missing.join(', ')})`;
     if (trial) {
       fontless = true;
-      console.warn(`\n${what}: ${language} uses the system's fonts in this trial package.`);
+      console.warn(`\n${what}: ${language} uses the system's fonts in this package.`);
       continue;
     }
     console.error(`\n${what}: run ${make} and build again.`);

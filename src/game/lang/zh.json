@@ -5283,6 +5283,7 @@
   "Up to date": "已是最新版本",
   "Update didn't install: click to retry": "更新安装失败：点击重试",
   "Update didn't install: click to get the installer": "更新安装失败：点击获取安装程序",
+  "A new version is out: click to get it": "新版本已发布：点击获取",
   "Update didn't download: click to get the installer": "更新下载失败：点击获取安装程序",
   "Update ready: click to restart": "更新已就绪：点击重启",
   "A new build is ready: click to reload": "新版本已就绪：点击刷新",

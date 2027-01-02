@@ -8,6 +8,7 @@ export type UpdateStatus =
   | { kind: 'downloading'; percent: number; at: number }
   | { kind: 'ready'; build: string; at: number; retry?: boolean; manual?: boolean; stale?: boolean; unranked?: boolean }
   | { kind: 'installing'; at: number }
+  | { kind: 'found'; at: number }
   | { kind: 'current'; at: number }
   | { kind: 'error'; at: number; manual?: boolean }
   /** The website's: the site serves another build than the page's (webBuild.ts, HOR-2079). */
@@ -61,6 +62,9 @@ export function updateLine(status: UpdateStatus, inRun: boolean, now: number, at
   if (status.kind === 'installing') return { text: 'Updating: the game opens again by itself', color: 'tan', restart: false, alpha: 1 };
   if (inRun) return null;
   switch (status.kind) {
+    case 'found':
+      // An unsigned Mac app can't replace itself: the release's page, to get the new build by hand.
+      return { text: 'A new version is out: click to get it', color: 'gold', restart: true, alpha: 1 };
     case 'checking':
       return { text: 'Checking for updates...', color: 'tan', restart: false, alpha: 1 };
     case 'downloading':

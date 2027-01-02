@@ -91,6 +91,8 @@ export type UpdateStatus =
   | { kind: 'ready'; build: string; at: number; retry?: boolean; manual?: boolean; stale?: boolean; unranked?: boolean }
   /** RESTART TO UPDATE pressed: the app is on its way out to the installer, which opens the new build (HOR-1305). */
   | { kind: 'installing'; at: number }
+  /** A newer build is out, and this app can't put it in by itself (an unsigned Mac app): the line opens its page. */
+  | { kind: 'found'; at: number }
   /** The check found nothing newer. */
   | { kind: 'current'; at: number }
   /** The check or the download failed (offline, the server down): nothing shows, and the next check tries again. */

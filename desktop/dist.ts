@@ -10,7 +10,7 @@
 //          Linux and the Steam Deck, cross-built here; it is the app itself and updates itself in place
 // Older packages of the same platform in release/ go, so it holds one of each. Then the package is checked for
 // Blizzard files.
-//   node desktop/dist.ts mac | win | linux [--trial]
+//   node desktop/dist.ts mac | win | linux [--trial] [--unsigned [--releases owner/repository]]
 //   node desktop/dist.ts win --beta [--trial]
 // --beta packages the Windows beta app (HOR-8709, identity.ts, deploy/beta-app.md): "D2 Survivors Beta", built from the
 // checkout as it stands (batch/next), into release/beta/: D2-Survivors-Beta-<number>-win-x64-setup.exe and its own
@@ -19,6 +19,11 @@
 // --trial builds a package to try out (on a Steam Deck, say) without making a build: no tag, no changelog fold
 // needed, numbered today's .0 (20261022.0), below any real build of the day so the next release updates it, and
 // deploy/deploy.sh won't upload it (its feed doesn't name the build it deploys).
+// --unsigned needs no Apple certificate and none of D2R's fonts, so any Mac can build it, GitHub's too
+// (.github/workflows/installers.yml): the Mac apps are signed ad hoc, which an Apple silicon Mac needs to run them at
+// all, without the hardened runtime, whose library check refuses Electron's own frameworks then. Gatekeeper asks the
+// player to allow such an app by hand. --releases names the GitHub repository whose newest release the app updates itself
+// from (identity.ts releasesIdentity); a Mac app, unsigned, only says that one is out.
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -34,9 +39,12 @@ const MAC_ARCHS = ['arm64', 'x64'] as const;
 const NOTARY_PROFILE = 'd2s-notary';
 
 const platform = process.argv[2];
-if (platform !== 'mac' && platform !== 'win' && platform !== 'linux') throw new Error('Usage: node desktop/dist.ts mac|win|linux [--trial]');
+if (platform !== 'mac' && platform !== 'win' && platform !== 'linux') throw new Error('Usage: node desktop/dist.ts mac|win|linux [--trial] [--unsigned]');
 const trial = process.argv.includes('--trial');
 const beta = process.argv.includes('--beta');
+const unsigned = process.argv.includes('--unsigned');
+const releasesAt = process.argv.indexOf('--releases');
+if (releasesAt > 0 && !unsigned) throw new Error('--releases is for --unsigned packages: a signed app keeps its own feed');
 if (beta && platform !== 'win') throw new Error('The beta app is built for Windows alone: node desktop/dist.ts win --beta');
 
 const root = join(import.meta.dirname, '..');
@@ -50,7 +58,9 @@ if (unfolded.length && !trial && !beta) {
 // .claude/ (the app's local preview settings, which marked 20261103.2) is left out, as vite.config.ts leaves it.
 const changed = execFileSync('git', ['status', '--porcelain', '--untracked-files=no', '--', '.', ':!.claude'], { cwd: join(import.meta.dirname, '..'), encoding: 'utf8' }).trim();
 if (changed && !trial) throw new Error(`Tracked files are changed, so the app's build line would end in "+": commit or restore them first.\n${changed}`);
-const id = beta ? betaId() : trial ? `${today()}.0` : ensureId();
+// --number N: a second trial package, newer than the first, to try an update with (desktop/try-update.ts).
+const numberAt = process.argv.indexOf('--number');
+const id = beta ? betaId() : trial ? `${today()}.${numberAt > 0 ? Number(process.argv[numberAt + 1]) : 0}` : ensureId();
 if (trial) warn(`--trial: package ${id} is for trying out only. It has no build tag and isn't deployed.`);
 const run = (file: string, args: string[], env?: NodeJS.ProcessEnv) => execFileSync(file, args, { cwd: root, stdio: 'inherit', env: env ?? process.env });
 
@@ -62,7 +72,7 @@ const own = {
 }[platform];
 for (const name of (() => { try { return readdirSync(release); } catch { return []; } })()) if (own.test(name)) rmSync(join(release, name));
 
-const notarize = platform === 'mac' && canNotarize();
+const notarize = platform === 'mac' && !unsigned && canNotarize();
 
 /**
  * The build number in the files' names (the .dmg and .zip alike on a Mac); electron-builder's own \${version} would
@@ -78,7 +88,7 @@ const artifactName = {
 
 // The beta's page is named "beta <number>" (tools/page-stamps.ts buildLabel), which calls the beta's server as "dev", as /next/'s
 // pages do (src/game/online/config.ts onlineBuild); its own config beside the live one, from it (identity.ts betaConfig).
-run(process.execPath, [join(root, 'desktop', 'build.ts'), ...(beta ? ['--beta'] : [])], beta ? { ...process.env, D2_BUILD_ID: `beta ${id}` } : undefined);
+run(process.execPath, [join(root, 'desktop', 'build.ts'), ...(beta ? ['--beta'] : []), ...(releasesAt > 0 ? process.argv.slice(releasesAt, releasesAt + 2) : [])], beta ? { ...process.env, D2_BUILD_ID: `beta ${id}` } : undefined);
 const config = beta ? 'desktop/electron-builder.beta.json' : 'desktop/electron-builder.json';
 if (beta) writeFileSync(join(root, config), `${JSON.stringify(betaConfig(JSON.parse(readFileSync(join(root, 'desktop', 'electron-builder.json'), 'utf8')), BETA_IDENTITY, id), null, 2)}\n`);
 run(
@@ -95,6 +105,7 @@ run(
     ...(platform === 'mac' ? [`-c.buildVersion=${id}`] : []),
     ...(beta ? [] : [artifactName]),
     ...(platform === 'mac' ? [`-c.mac.notarize=${notarize}`] : []),
+    ...(platform === 'mac' && unsigned ? ['-c.mac.identity=-', '-c.mac.hardenedRuntime=false', '-c.dmg.sign=false'] : []),
     ...(platform === 'win' ? ['--win', 'nsis', '--x64'] : []),
     // x64 only: the Steam Deck and nearly every Linux PC. The app has no native module (everything is bundled into
     // desktop/dist, StormLib as WASM), so the one binary built for Linux is Electron's own, which verify-package checks.
@@ -104,8 +115,8 @@ run(
   notarize ? { ...process.env, APPLE_KEYCHAIN_PROFILE: NOTARY_PROFILE } : undefined,
 );
 if (notarize) for (const arch of MAC_ARCHS) notarizeDmg(arch);
-run(process.execPath, [join(root, 'desktop', 'verify-package.ts'), release, ...(trial ? ['--trial'] : [])]);
-console.log(`Packaged ${beta ? 'beta ' : ''}${trial ? 'trial package' : 'build'} ${id}${platform === 'mac' ? (notarize ? ', signed and notarized' : ', signed but NOT notarized') : ''}`);
+run(process.execPath, [join(root, 'desktop', 'verify-package.ts'), release, ...(trial || unsigned ? ['--trial'] : [])]);
+console.log(`Packaged ${beta ? 'beta ' : ''}${trial ? 'trial package' : 'build'} ${id}${platform === 'mac' ? (notarize ? ', signed and notarized' : unsigned ? ', not signed' : ', signed but NOT notarized') : ''}`);
 
 /** Whether the notary profile is there and answers; says loudly why not when it isn't. */
 function canNotarize() {
